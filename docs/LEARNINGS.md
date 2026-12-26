@@ -1,0 +1,60 @@
+# NEXUS - Daily Changes & Technical Learnings
+
+## Sprint 01 - Win32 Foundation
+
+### Day 1 - Environment & Repo Setup
+**Changes:**
+- Initialized Git repository on `main` branch and connected remote (`VeerSahil/NEXUS`).
+- Created minimal folder structure: `docs/`, `sprints/`, `tests/`, plus `README.md` and `.gitignore`.
+- Created `sprints/SPRINT-01.md` to track sprint progress.
+
+**Concepts Learned:**
+- `.gitignore` keeps compiled binaries (`.exe`, `.obj`, `.pdb`) and Visual Studio user cache (`.vs/`, `*.user`) out of Git.
+- Only add source files when their responsibility is actually needed.
+
+---
+
+### Day 2 & 3 - Win32 Entry Point & First Window
+**Changes:**
+- Created x64 Unicode C++17 Empty Project in Visual Studio with `/SUBSYSTEM:WINDOWS` and Per Monitor High DPI Awareness.
+- Added `src/app/WinMain.cpp` using `WinMain`, `WNDCLASSEX`, `ZeroMemory`, `RegisterClassEx`, `CreateWindow`, `ShowWindow`, `UpdateWindow`, message loop, and `WndProc`.
+- Added safety checks: `RegisterClassEx(...) == 0`, `hwnd == NULL`, and `while (GetMessage(&msg, NULL, 0, 0) > 0)`.
+
+**Concepts Learned:**
+- `WNDCLASSEX` is a struct (window blueprint), so it is cleared with `ZeroMemory`; `HWND` is a handle, so it is initialized to `NULL`.
+- `GetMessage()` sleeps at ~0% CPU when the queue is empty and returns `> 0` for normal messages, `0` for `WM_QUIT`, and `-1` on error.
+- `TranslateMessage()` only converts keyboard virtual-key messages (`WM_KEYDOWN`) into character messages (`WM_CHAR`); mouse clicks bypass it.
+- Missing `PostQuitMessage(0)` inside `WM_DESTROY` closes the window visually but keeps `NEXUS.exe` running in the background.
+
+---
+
+### Day 4 - Dark Sidebar & 6-Tab Navigation
+**Changes:**
+- Implemented custom GDI dark sidebar with `NEXUS` header and 6 clickable tabs: Overview, Processes, Hardware, Plugins, Automation, Activity.
+- Added `WM_LBUTTONDOWN` hit-testing using `GET_X_LPARAM` / `GET_Y_LPARAM` to switch `g_activeTab` and trigger `InvalidateRect()`.
+- Displayed active tab title and module description on the right panel.
+
+**Concepts Learned:**
+- `WM_PAINT` receives a drawing surface (`HDC`) via `BeginPaint()` and releases it via `EndPaint()`.
+- `InvalidateRect()` asks Windows to queue a repaint instead of drawing directly inside click handlers.
+
+---
+
+### Day 5 - GDI Dashboard Cards & Double Buffering
+**Changes:**
+- Added `DrawCard()` and `DrawOverviewDashboard()` helper functions to keep `WndProc()` clean.
+- Built 2x2 responsive metric cards (`CPU USAGE`, `MEMORY`, `GPU`, `STORAGE`) with rounded corners and top accent bars.
+- Added `CPU ACTIVITY HISTORY (PREVIEW)` chart skeleton with horizontal grid lines and baseline.
+- Added off-screen double buffering and `WM_ERASEBKGND` handling.
+
+**Concepts Learned:**
+- **Double Buffering (Zero Flicker):**
+  Agar seedha screen (`hdc`) pe background -> sidebar -> cards -> text draw karoge, toh resize karte waqt beech ke steps dikh jaate hain (flickering). Solution:
+  1. `CreateCompatibleDC(hdc)` -> memory mein ek invisible canvas (`memDC`) banao.
+  2. `CreateCompatibleBitmap(hdc, width, height)` -> us canvas ko window ke size ka surface do.
+  3. Saari drawing `memDC` pe karo.
+  4. End mein `BitBlt(...)` se ek hi shot mein poora finished frame screen (`hdc`) pe copy kar do.
+- **`WM_ERASEBKGND` mein `return 1;`:**
+  By default Windows `WM_PAINT` se pehle window ko background color se saaf karta hai — double buffering ke baad bhi isse halka flicker aa sakta hai. Kyunki hum `memDC` mein poora background khud paint kar rahe hain, `return 1;` Windows ko bolta hai ki pehle erase mat karo.
+- **GDI Object Rule (`SelectObject` -> draw -> restore -> `DeleteObject`):**
+  Har `CreatePen`, `CreateSolidBrush`, `CreateFont`, aur `CreateCompatibleBitmap` ek OS handle leta hai. Use ke baad purana object wapas `SelectObject` se restore karna aur naya `DeleteObject` se free karna zaroori hai, warna Task Manager mein GDI objects badhte jaayenge (memory leak).
