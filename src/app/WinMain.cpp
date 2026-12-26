@@ -12,6 +12,15 @@
 #define MIN_WINDOW_WIDTH   820
 #define MIN_WINDOW_HEIGHT  520
 #define TIMER_TELEMETRY_ID 101
+#define CPU_HISTORY_COUNT  60
+
+// Live CPU Telemetry State (Sprint 02 - Day 2)
+static double    g_cpuUsagePercent = 0.0;
+static ULONGLONG g_prevIdleTime = 0;
+static ULONGLONG g_prevKernelTime = 0;
+static ULONGLONG g_prevUserTime = 0;
+static BOOL      g_hasPrevCpuSample = FALSE;
+static double    g_cpuHistory[CPU_HISTORY_COUNT] = { 0 };
 
 // Live Telemetry State (Sprint 02)
 static DWORD  g_ramLoadPercent = 0;
@@ -170,7 +179,10 @@ void DrawOverviewDashboard(HDC hdc, RECT contentRect, HFONT hLabelFont, HFONT hV
     _stprintf_s(ramValue, TEXT("%lu %%"), g_ramLoadPercent);
     _stprintf_s(ramSub, TEXT("%.1f / %.1f GB used (live)"), g_ramUsedGB, g_ramTotalGB);
 
-    DrawCard(hdc, cpuCard, TEXT("CPU USAGE"), TEXT("-- %"), TEXT("Awaiting Sprint 02 live sampler"),
+    TCHAR cpuValue[32];
+    _stprintf_s(cpuValue, TEXT("%.1f %%"), g_cpuUsagePercent);
+
+    DrawCard(hdc, cpuCard, TEXT("CPU USAGE"), cpuValue, TEXT("GetSystemTimes (1s delta, live)"),
         RGB(66, 135, 245), hLabelFont, hValueFont, hSubFont);
     DrawCard(hdc, ramCard, TEXT("MEMORY"), ramValue, ramSub,
         RGB(52, 211, 153), hLabelFont, hValueFont, hSubFont);
@@ -178,6 +190,7 @@ void DrawOverviewDashboard(HDC hdc, RECT contentRect, HFONT hLabelFont, HFONT hV
         RGB(167, 139, 250), hLabelFont, hValueFont, hSubFont);
     DrawCard(hdc, storageCard, TEXT("STORAGE"), TEXT("-- GB"), TEXT("Disk capacity monitor pending"),
         RGB(251, 191, 36), hLabelFont, hValueFont, hSubFont);
+
 
     int chartTop = row2Top + cardH + gap;
     int chartBottom = contentRect.bottom - 24;
@@ -195,7 +208,7 @@ void DrawOverviewDashboard(HDC hdc, RECT contentRect, HFONT hLabelFont, HFONT hV
     HFONT hOldFont = (HFONT)SelectObject(hdc, hLabelFont);
     SetTextColor(hdc, RGB(180, 190, 210));
     RECT chartTitleRect = { chartCard.left + 18, chartCard.top + 14, chartCard.right - 18, chartCard.top + 38 };
-    DrawText(hdc, TEXT("CPU ACTIVITY HISTORY (PREVIEW)"), -1, &chartTitleRect, DT_LEFT | DT_SINGLELINE);
+    DrawText(hdc, TEXT("CPU ACTIVITY HISTORY (LAST 60 SECONDS)"), -1, &chartTitleRect, DT_LEFT | DT_SINGLELINE);
 
     int plotLeft = chartCard.left + 20;
     int plotRight = chartCard.right - 20;
@@ -213,9 +226,20 @@ void DrawOverviewDashboard(HDC hdc, RECT contentRect, HFONT hLabelFont, HFONT hV
 
     HPEN hLinePen = CreatePen(PS_SOLID, 2, RGB(66, 135, 245));
     SelectObject(hdc, hLinePen);
-    int midY = plotBottom - (plotBottom - plotTop) / 6;
-    MoveToEx(hdc, plotLeft, midY, NULL);
-    LineTo(hdc, plotRight, midY);
+
+    int plotW = plotRight - plotLeft;
+    int plotH = plotBottom - plotTop;
+
+    for (int i = 0; i < CPU_HISTORY_COUNT; i++)
+    {
+        int x = plotLeft + (plotW * i) / (CPU_HISTORY_COUNT - 1);
+        int y = plotBottom - (int)((g_cpuHistory[i] / 100.0) * plotH);
+
+        if (i == 0)
+            MoveToEx(hdc, x, y, NULL);
+        else
+            LineTo(hdc, x, y);
+    }
 
     SelectObject(hdc, hOldFont);
     SelectObject(hdc, hOldBrush);
@@ -254,6 +278,56 @@ void UpdateMemoryStats()
     }
 }
 
+// Helper: Convert Win32 FILETIME (2x 32-bit) into 64-bit integer
+ULONGLONG FileTimeToUInt64(const FILETIME& ft)
+{
+    ULARGE_INTEGER uli;
+    uli.LowPart = ft.dwLowDateTime;
+    uli.HighPart = ft.dwHighDateTime;
+    return uli.QuadPart;
+}
+
+// Helper: Calculate real overall CPU % from delta between two ticks
+void UpdateCpuStats()
+{
+    FILETIME idleFt, kernelFt, userFt;
+    if (!GetSystemTimes(&idleFt, &kernelFt, &userFt))
+        return;
+
+    ULONGLONG idle = FileTimeToUInt64(idleFt);
+    ULONGLONG kernel = FileTimeToUInt64(kernelFt);
+    ULONGLONG user = FileTimeToUInt64(userFt);
+
+    if (g_hasPrevCpuSample)
+    {
+        ULONGLONG idleDiff = idle - g_prevIdleTime;
+        ULONGLONG kernelDiff = kernel - g_prevKernelTime;
+        ULONGLONG userDiff = user - g_prevUserTime;
+        ULONGLONG totalDiff = kernelDiff + userDiff;
+
+        if (totalDiff > 0)
+        {
+            double busy = (double)(totalDiff - idleDiff);
+            double pct = (busy * 100.0) / (double)totalDiff;
+
+            if (pct < 0.0)   pct = 0.0;
+            if (pct > 100.0) pct = 100.0;
+            g_cpuUsagePercent = pct;
+        }
+
+        // Shift rolling 60-second history left and append latest sample
+        for (int i = 0; i < CPU_HISTORY_COUNT - 1; i++)
+            g_cpuHistory[i] = g_cpuHistory[i + 1];
+
+        g_cpuHistory[CPU_HISTORY_COUNT - 1] = g_cpuUsagePercent;
+    }
+
+    g_prevIdleTime = idle;
+    g_prevKernelTime = kernel;
+    g_prevUserTime = user;
+    g_hasPrevCpuSample = TRUE;
+}
+
 // Window procedure callback function
 LRESULT CALLBACK WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
 {
@@ -262,8 +336,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
 
     case WM_CREATE:
     {
-        // Read RAM immediately on launch, then refresh every 1 second
         UpdateMemoryStats();
+        UpdateCpuStats(); // First baseline sample (delta starts on next tick)
         SetTimer(hwnd, TIMER_TELEMETRY_ID, 1000, NULL);
         break;
     }
@@ -273,7 +347,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
         if (wParam == TIMER_TELEMETRY_ID)
         {
             UpdateMemoryStats();
-            // Repaint only if Overview tab is currently visible
+            UpdateCpuStats();
             if (g_activeTab == 0)
                 InvalidateRect(hwnd, NULL, FALSE);
         }

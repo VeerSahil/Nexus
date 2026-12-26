@@ -107,3 +107,14 @@
   - `dwMemoryLoad`: Rounded overall RAM usage percentage.
 - Never use `Sleep()` on the UI thread; use `WM_TIMER` so the message loop stays responsive.
 - Always pair `SetTimer()` with `KillTimer()` on window destruction.
+### Day 2 - Live CPU Monitoring (GetSystemTimes + Scrolling Chart)
+**Changes:**
+- Added `FileTimeToUInt64()` and `UpdateCpuStats()` using `GetSystemTimes()`.
+- Stored previous CPU tick values to compute delta-based overall CPU utilization (`0%`–`100%`).
+- Added a fixed 60-sample rolling history array (`g_cpuHistory`) with no dynamic allocations.
+- Updated `CPU USAGE` card to display live CPU percentage and replaced the flat preview line with a live scrolling 60-second GDI line graph.
+
+**Concepts Learned:**
+- Unlike `GlobalMemoryStatusEx()` (instant snapshot), `GetSystemTimes()` returns cumulative 100-ns counters since boot, so CPU % requires comparing deltas across two ticks.
+- On Windows, `kernelTime` includes `idleTime`, so `busy = (kernelDiff + userDiff) - idleDiff`.
+- `FILETIME` splits a 64-bit counter into `dwLowDateTime` and `dwHighDateTime`; convert via `ULARGE_INTEGER` before doing subtraction.
