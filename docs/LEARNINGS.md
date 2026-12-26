@@ -87,3 +87,23 @@
 - Why `GetMessage(...) > 0` instead of `while (GetMessage(...))`? Error returns `-1`, which would cause an infinite loop.
 - Why `PostQuitMessage(0)` in `WM_DESTROY`? Otherwise window closes visually while the process stays stuck in Task Manager.
 - Why `SelectObject` restore + `DeleteObject`? Prevents GDI handle leaks.
+---
+
+## Sprint 02 - Live System Telemetry
+
+### Day 1 - Live RAM Monitoring (GlobalMemoryStatusEx + WM_TIMER)
+**Changes:**
+- Added `UpdateMemoryStats()` using `MEMORYSTATUSEX` and `GlobalMemoryStatusEx()`.
+- Started a 1-second non-blocking timer (`SetTimer`) in `WM_CREATE` and cleaned it up (`KillTimer`) in `WM_DESTROY`.
+- Updated the `MEMORY` card on the Overview tab to display live RAM percentage and used/total GB.
+- Repainted only when `g_activeTab == 0` inside `WM_TIMER` to avoid unnecessary redraws.
+
+**Concepts Learned:**
+- `MEMORYSTATUSEX.dwLength` must be set to `sizeof(MEMORYSTATUSEX)` before calling `GlobalMemoryStatusEx()`, similar to `WNDCLASSEX.cbSize`.
+- `GlobalMemoryStatusEx()` reports **overall system physical RAM** from the Windows kernel Memory Manager (OS + Visual Studio + browsers + background services), not just `NEXUS.exe` memory usage.
+  - `ullTotalPhys`: Usable physical RAM (slightly below installed hardware RAM due to iGPU/hardware reserved memory).
+  - `ullAvailPhys`: Free/immediately available physical RAM.
+  - `ullTotalPhys - ullAvailPhys`: Actively used physical RAM.
+  - `dwMemoryLoad`: Rounded overall RAM usage percentage.
+- Never use `Sleep()` on the UI thread; use `WM_TIMER` so the message loop stays responsive.
+- Always pair `SetTimer()` with `KillTimer()` on window destruction.

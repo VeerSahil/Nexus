@@ -11,6 +11,12 @@
 #define NAV_ITEM_COUNT     6
 #define MIN_WINDOW_WIDTH   820
 #define MIN_WINDOW_HEIGHT  520
+#define TIMER_TELEMETRY_ID 101
+
+// Live Telemetry State (Sprint 02)
+static DWORD  g_ramLoadPercent = 0;
+static double g_ramUsedGB = 0.0;
+static double g_ramTotalGB = 0.0;
 
 // Global Declarations
 LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
@@ -159,9 +165,14 @@ void DrawOverviewDashboard(HDC hdc, RECT contentRect, HFONT hLabelFont, HFONT hV
     RECT gpuCard = { contentRect.left, row2Top, contentRect.left + cardW, row2Top + cardH };
     RECT storageCard = { contentRect.left + cardW + gap, row2Top, contentRect.right, row2Top + cardH };
 
+    TCHAR ramValue[32];
+    TCHAR ramSub[64];
+    _stprintf_s(ramValue, TEXT("%lu %%"), g_ramLoadPercent);
+    _stprintf_s(ramSub, TEXT("%.1f / %.1f GB used (live)"), g_ramUsedGB, g_ramTotalGB);
+
     DrawCard(hdc, cpuCard, TEXT("CPU USAGE"), TEXT("-- %"), TEXT("Awaiting Sprint 02 live sampler"),
         RGB(66, 135, 245), hLabelFont, hValueFont, hSubFont);
-    DrawCard(hdc, ramCard, TEXT("MEMORY"), TEXT("-- GB"), TEXT("GlobalMemoryStatusEx pending"),
+    DrawCard(hdc, ramCard, TEXT("MEMORY"), ramValue, ramSub,
         RGB(52, 211, 153), hLabelFont, hValueFont, hSubFont);
     DrawCard(hdc, gpuCard, TEXT("GPU"), TEXT("-- %"), TEXT("Stretch goal / supported adapters"),
         RGB(167, 139, 250), hLabelFont, hValueFont, hSubFont);
@@ -227,11 +238,48 @@ int HitTestNavTab(int mouseX, int mouseY)
     return -1;
 }
 
+// Helper: Read real physical RAM usage from Windows OS
+void UpdateMemoryStats()
+{
+    MEMORYSTATUSEX memInfo;
+    ZeroMemory(&memInfo, sizeof(MEMORYSTATUSEX));
+    memInfo.dwLength = sizeof(MEMORYSTATUSEX);
+
+    if (GlobalMemoryStatusEx(&memInfo))
+    {
+        const double bytesPerGB = 1024.0 * 1024.0 * 1024.0;
+        g_ramLoadPercent = memInfo.dwMemoryLoad;
+        g_ramTotalGB = (double)memInfo.ullTotalPhys / bytesPerGB;
+        g_ramUsedGB = (double)(memInfo.ullTotalPhys - memInfo.ullAvailPhys) / bytesPerGB;
+    }
+}
+
 // Window procedure callback function
 LRESULT CALLBACK WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
 {
     switch (iMsg)
     {
+
+    case WM_CREATE:
+    {
+        // Read RAM immediately on launch, then refresh every 1 second
+        UpdateMemoryStats();
+        SetTimer(hwnd, TIMER_TELEMETRY_ID, 1000, NULL);
+        break;
+    }
+
+    case WM_TIMER:
+    {
+        if (wParam == TIMER_TELEMETRY_ID)
+        {
+            UpdateMemoryStats();
+            // Repaint only if Overview tab is currently visible
+            if (g_activeTab == 0)
+                InvalidateRect(hwnd, NULL, FALSE);
+        }
+        break;
+    }
+
     case WM_ERASEBKGND:
         return 1;
 
@@ -464,6 +512,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
     }
 
     case WM_DESTROY:
+        KillTimer(hwnd, TIMER_TELEMETRY_ID);
         PostQuitMessage(0);
         break;
 
