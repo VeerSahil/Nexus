@@ -1,12 +1,16 @@
 // Header Files
 #include <Windows.h>
 #include <windowsx.h> // For GET_X_LPARAM / GET_Y_LPARAM
+#include <tchar.h>// For GET_X_LPARAM / GET_Y_LPARAM
+#include <stdio.h>    // For _stprintf_s
 
 // Layout Constants
 #define SIDEBAR_WIDTH      220
 #define HEADER_HEIGHT      70
 #define NAV_ITEM_HEIGHT    46
 #define NAV_ITEM_COUNT     6
+#define MIN_WINDOW_WIDTH   820
+#define MIN_WINDOW_HEIGHT  520
 
 // Global Declarations
 LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
@@ -14,8 +18,13 @@ void DrawCard(HDC hdc, RECT rect, const TCHAR* title, const TCHAR* value, const 
     COLORREF accentColor, HFONT hLabelFont, HFONT hValueFont, HFONT hSubFont);
 void DrawOverviewDashboard(HDC hdc, RECT contentRect, HFONT hLabelFont, HFONT hValueFont, HFONT hSubFont);
 
-// Navigation State (6 NEXUS modules from blueprint)
+// Application UI State
 static int g_activeTab = 0;
+static int g_hoveredTab = -1;
+static int g_clientWidth = 0;
+static int g_clientHeight = 0;
+static BOOL g_trackingMouse = FALSE;
+
 static const TCHAR* g_navItems[NAV_ITEM_COUNT] = {
     TEXT("Overview"),
     TEXT("Processes"),
@@ -104,34 +113,28 @@ void DrawCard(HDC hdc, RECT rect, const TCHAR* title, const TCHAR* value, const 
     HBRUSH hOldBrush = (HBRUSH)SelectObject(hdc, hCardBrush);
     HPEN hOldPen = (HPEN)SelectObject(hdc, hBorderPen);
 
-    // Rounded card body
     RoundRect(hdc, rect.left, rect.top, rect.right, rect.bottom, 12, 12);
 
-    // Top accent strip inside the card
     HBRUSH hAccentBrush = CreateSolidBrush(accentColor);
     RECT accentRect = { rect.left + 14, rect.top + 1, rect.right - 14, rect.top + 4 };
     FillRect(hdc, &accentRect, hAccentBrush);
     DeleteObject(hAccentBrush);
 
-    // Card title
     HFONT hOldFont = (HFONT)SelectObject(hdc, hLabelFont);
     SetTextColor(hdc, RGB(165, 175, 195));
     RECT titleRect = { rect.left + 18, rect.top + 16, rect.right - 18, rect.top + 40 };
     DrawText(hdc, title, -1, &titleRect, DT_LEFT | DT_SINGLELINE);
 
-    // Big placeholder value
     SelectObject(hdc, hValueFont);
     SetTextColor(hdc, RGB(240, 244, 252));
     RECT valueRect = { rect.left + 18, rect.top + 44, rect.right - 18, rect.top + 88 };
     DrawText(hdc, value, -1, &valueRect, DT_LEFT | DT_SINGLELINE);
 
-    // Subtext
     SelectObject(hdc, hSubFont);
     SetTextColor(hdc, RGB(120, 132, 152));
     RECT subRect = { rect.left + 18, rect.bottom - 30, rect.right - 18, rect.bottom - 10 };
     DrawText(hdc, subtext, -1, &subRect, DT_LEFT | DT_SINGLELINE);
 
-    // Restore & clean up
     SelectObject(hdc, hOldFont);
     SelectObject(hdc, hOldBrush);
     SelectObject(hdc, hOldPen);
@@ -151,7 +154,6 @@ void DrawOverviewDashboard(HDC hdc, RECT contentRect, HFONT hLabelFont, HFONT hV
     int row1Top = contentRect.top;
     int row2Top = row1Top + cardH + gap;
 
-    // 4 Blueprint Metric Cards (placeholder values until Sprint 02 APIs)
     RECT cpuCard = { contentRect.left, row1Top, contentRect.left + cardW, row1Top + cardH };
     RECT ramCard = { contentRect.left + cardW + gap, row1Top, contentRect.right, row1Top + cardH };
     RECT gpuCard = { contentRect.left, row2Top, contentRect.left + cardW, row2Top + cardH };
@@ -166,7 +168,6 @@ void DrawOverviewDashboard(HDC hdc, RECT contentRect, HFONT hLabelFont, HFONT hV
     DrawCard(hdc, storageCard, TEXT("STORAGE"), TEXT("-- GB"), TEXT("Disk capacity monitor pending"),
         RGB(251, 191, 36), hLabelFont, hValueFont, hSubFont);
 
-    // Bottom Activity Chart Skeleton Card
     int chartTop = row2Top + cardH + gap;
     int chartBottom = contentRect.bottom - 24;
     if (chartBottom - chartTop < 120) return;
@@ -180,13 +181,11 @@ void DrawOverviewDashboard(HDC hdc, RECT contentRect, HFONT hLabelFont, HFONT hV
 
     RoundRect(hdc, chartCard.left, chartCard.top, chartCard.right, chartCard.bottom, 12, 12);
 
-    // Chart title
     HFONT hOldFont = (HFONT)SelectObject(hdc, hLabelFont);
     SetTextColor(hdc, RGB(180, 190, 210));
     RECT chartTitleRect = { chartCard.left + 18, chartCard.top + 14, chartCard.right - 18, chartCard.top + 38 };
     DrawText(hdc, TEXT("CPU ACTIVITY HISTORY (PREVIEW)"), -1, &chartTitleRect, DT_LEFT | DT_SINGLELINE);
 
-    // Subtle horizontal grid lines inside chart plot area
     int plotLeft = chartCard.left + 20;
     int plotRight = chartCard.right - 20;
     int plotTop = chartCard.top + 46;
@@ -201,7 +200,6 @@ void DrawOverviewDashboard(HDC hdc, RECT contentRect, HFONT hLabelFont, HFONT hV
         LineTo(hdc, plotRight, y);
     }
 
-    // Flat baseline line (shows chart wiring before live samples arrive)
     HPEN hLinePen = CreatePen(PS_SOLID, 2, RGB(66, 135, 245));
     SelectObject(hdc, hLinePen);
     int midY = plotBottom - (plotBottom - plotTop) / 6;
@@ -217,28 +215,106 @@ void DrawOverviewDashboard(HDC hdc, RECT contentRect, HFONT hLabelFont, HFONT hV
     DeleteObject(hBorderPen);
 }
 
+// Helper: Convert client (x, y) into sidebar tab index (-1 if outside)
+int HitTestNavTab(int mouseX, int mouseY)
+{
+    if (mouseX >= 0 && mouseX <= SIDEBAR_WIDTH && mouseY >= HEADER_HEIGHT)
+    {
+        int idx = (mouseY - HEADER_HEIGHT) / NAV_ITEM_HEIGHT;
+        if (idx >= 0 && idx < NAV_ITEM_COUNT)
+            return idx;
+    }
+    return -1;
+}
+
 // Window procedure callback function
 LRESULT CALLBACK WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
 {
     switch (iMsg)
     {
     case WM_ERASEBKGND:
-        // Skip default erase because WM_PAINT redraws the entire frame off-screen
         return 1;
+
+    case WM_GETMINMAXINFO:
+    {
+        // Prevent window from shrinking below usable dashboard size
+        MINMAXINFO* pMinMax = (MINMAXINFO*)lParam;
+        pMinMax->ptMinTrackSize.x = MIN_WINDOW_WIDTH;
+        pMinMax->ptMinTrackSize.y = MIN_WINDOW_HEIGHT;
+        return 0;
+    }
+
+    case WM_SIZE:
+    {
+        // Track live client dimensions (LOWORD = width, HIWORD = height)
+        g_clientWidth = LOWORD(lParam);
+        g_clientHeight = HIWORD(lParam);
+        InvalidateRect(hwnd, NULL, FALSE);
+        break;
+    }
+
+    case WM_KEYDOWN:
+    {
+        int newTab = g_activeTab;
+
+        if (wParam == VK_DOWN)
+            newTab = (g_activeTab + 1) % NAV_ITEM_COUNT;
+        else if (wParam == VK_UP)
+            newTab = (g_activeTab - 1 + NAV_ITEM_COUNT) % NAV_ITEM_COUNT;
+        else if (wParam >= '1' && wParam <= '6')
+            newTab = (int)(wParam - '1');
+        else if (wParam == VK_ESCAPE)
+            PostMessage(hwnd, WM_CLOSE, 0, 0);
+
+        if (newTab != g_activeTab)
+        {
+            g_activeTab = newTab;
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
+        break;
+    }
+
+    case WM_MOUSEMOVE:
+    {
+        // Register once to receive WM_MOUSELEAVE when cursor exits window
+        if (!g_trackingMouse)
+        {
+            TRACKMOUSEEVENT tme;
+            tme.cbSize = sizeof(TRACKMOUSEEVENT);
+            tme.dwFlags = TME_LEAVE;
+            tme.hwndTrack = hwnd;
+            tme.dwHoverTime = 0;
+            TrackMouseEvent(&tme);
+            g_trackingMouse = TRUE;
+        }
+
+        int hovered = HitTestNavTab(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
+        if (hovered != g_hoveredTab)
+        {
+            g_hoveredTab = hovered;
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
+        break;
+    }
+
+    case WM_MOUSELEAVE:
+    {
+        g_trackingMouse = FALSE;
+        if (g_hoveredTab != -1)
+        {
+            g_hoveredTab = -1;
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
+        break;
+    }
 
     case WM_LBUTTONDOWN:
     {
-        int mouseX = GET_X_LPARAM(lParam);
-        int mouseY = GET_Y_LPARAM(lParam);
-
-        if (mouseX >= 0 && mouseX <= SIDEBAR_WIDTH && mouseY >= HEADER_HEIGHT)
+        int clickedIndex = HitTestNavTab(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
+        if (clickedIndex != -1 && clickedIndex != g_activeTab)
         {
-            int clickedIndex = (mouseY - HEADER_HEIGHT) / NAV_ITEM_HEIGHT;
-            if (clickedIndex >= 0 && clickedIndex < NAV_ITEM_COUNT && clickedIndex != g_activeTab)
-            {
-                g_activeTab = clickedIndex;
-                InvalidateRect(hwnd, NULL, FALSE);
-            }
+            g_activeTab = clickedIndex;
+            InvalidateRect(hwnd, NULL, FALSE);
         }
         break;
     }
@@ -259,18 +335,17 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
             break;
         }
 
-        // === Double Buffering Setup ===
+        // Double buffering setup
         HDC memDC = CreateCompatibleDC(hdc);
         HBITMAP memBitmap = CreateCompatibleBitmap(hdc, width, height);
         HBITMAP hOldBitmap = (HBITMAP)SelectObject(memDC, memBitmap);
 
-        // Brushes
         HBRUSH hBgBrush = CreateSolidBrush(RGB(18, 20, 26));
         HBRUSH hSidebarBrush = CreateSolidBrush(RGB(26, 29, 38));
         HBRUSH hActiveBrush = CreateSolidBrush(RGB(45, 95, 210));
+        HBRUSH hHoverBrush = CreateSolidBrush(RGB(38, 44, 58));
         HBRUSH hBorderBrush = CreateSolidBrush(RGB(48, 54, 68));
 
-        // Fonts
         HFONT hTitleFont = CreateFont(26, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
             CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, TEXT("Segoe UI"));
@@ -291,6 +366,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
             CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, TEXT("Segoe UI"));
 
+        HFONT hSmallFont = CreateFont(13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+            CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, TEXT("Segoe UI"));
+
         SetBkMode(memDC, TRANSPARENT);
 
         // 1. Background, sidebar & divider
@@ -306,7 +385,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
         RECT brandRect = { 24, 18, SIDEBAR_WIDTH - 10, HEADER_HEIGHT };
         DrawText(memDC, TEXT("NEXUS"), -1, &brandRect, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-        // 3. 6 navigation items
+        // 3. 6 navigation items (Active / Hover / Normal)
         SelectObject(memDC, hNavFont);
         for (int i = 0; i < NAV_ITEM_COUNT; i++)
         {
@@ -318,6 +397,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
                 FillRect(memDC, &itemRect, hActiveBrush);
                 SetTextColor(memDC, RGB(255, 255, 255));
             }
+            else if (i == g_hoveredTab)
+            {
+                FillRect(memDC, &itemRect, hHoverBrush);
+                SetTextColor(memDC, RGB(220, 228, 242));
+            }
             else
             {
                 SetTextColor(memDC, RGB(170, 178, 195));
@@ -327,7 +411,15 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
             DrawText(memDC, g_navItems[i], -1, &textRect, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         }
 
-        // 4. Right panel header & description
+        // 4. Live viewport footer inside sidebar (shows WM_SIZE updates)
+        SelectObject(memDC, hSmallFont);
+        SetTextColor(memDC, RGB(115, 126, 148));
+        TCHAR sizeText[64];
+        _stprintf_s(sizeText, TEXT("View: %dx%d | Keys: 1-6"), g_clientWidth, g_clientHeight);
+        RECT footerRect = { 18, clientRect.bottom - 34, SIDEBAR_WIDTH - 12, clientRect.bottom - 12 };
+        DrawText(memDC, sizeText, -1, &footerRect, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+        // 5. Right panel header & description
         int contentLeft = SIDEBAR_WIDTH + 32;
         SelectObject(memDC, hTitleFont);
         SetTextColor(memDC, RGB(235, 240, 250));
@@ -339,27 +431,29 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
         RECT descRect = { contentLeft, 64, clientRect.right - 24, 96 };
         DrawText(memDC, g_navDescriptions[g_activeTab], -1, &descRect, DT_LEFT | DT_SINGLELINE);
 
-        // 5. Render Overview Dashboard when tab 0 is active
+        // 6. Overview Dashboard (tab 0)
         if (g_activeTab == 0)
         {
             RECT dashboardArea = { contentLeft, 108, clientRect.right - 28, clientRect.bottom };
             DrawOverviewDashboard(memDC, dashboardArea, hCardLabelFont, hCardValueFont, hBodyFont);
         }
 
-        // === Copy finished off-screen frame to real screen in one shot ===
+        // Copy finished frame to screen
         BitBlt(hdc, 0, 0, width, height, memDC, 0, 0, SRCCOPY);
 
-        // Clean up all GDI objects
+        // Cleanup all GDI objects
         SelectObject(memDC, hOldFont);
         DeleteObject(hBgBrush);
         DeleteObject(hSidebarBrush);
         DeleteObject(hActiveBrush);
+        DeleteObject(hHoverBrush);
         DeleteObject(hBorderBrush);
         DeleteObject(hTitleFont);
         DeleteObject(hNavFont);
         DeleteObject(hBodyFont);
         DeleteObject(hCardLabelFont);
         DeleteObject(hCardValueFont);
+        DeleteObject(hSmallFont);
 
         SelectObject(memDC, hOldBitmap);
         DeleteObject(memBitmap);

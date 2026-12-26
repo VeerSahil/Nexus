@@ -58,3 +58,19 @@
   By default Windows `WM_PAINT` se pehle window ko background color se saaf karta hai — double buffering ke baad bhi isse halka flicker aa sakta hai. Kyunki hum `memDC` mein poora background khud paint kar rahe hain, `return 1;` Windows ko bolta hai ki pehle erase mat karo.
 - **GDI Object Rule (`SelectObject` -> draw -> restore -> `DeleteObject`):**
   Har `CreatePen`, `CreateSolidBrush`, `CreateFont`, aur `CreateCompatibleBitmap` ek OS handle leta hai. Use ke baad purana object wapas `SelectObject` se restore karna aur naya `DeleteObject` se free karna zaroori hai, warna Task Manager mein GDI objects badhte jaayenge (memory leak).
+---
+
+### Day 6 - WM_SIZE, Min Window Size, Keyboard & Mouse Hover
+**Changes:**
+- Added `HitTestNavTab()` helper to reuse sidebar hit-testing across `WM_MOUSEMOVE` and `WM_LBUTTONDOWN`.
+- Added `WM_GETMINMAXINFO` to lock minimum window size at `820x520`.
+- Added `WM_SIZE` handling to track live client width/height and show `View: WxH` in the sidebar footer.
+- Added `WM_KEYDOWN` support for `VK_UP`, `VK_DOWN`, number keys `1`-`6`, and `VK_ESCAPE` to close.
+- Added `WM_MOUSEMOVE` + `WM_MOUSELEAVE` (`TrackMouseEvent`) for subtle sidebar hover highlighting.
+- Replaced `<stdio.h>` with `<tchar.h>` to resolve `_stprintf_s` undefined error under Unicode builds.
+
+**Concepts Learned:**
+- `WM_GETMINMAXINFO` lets an app clamp `ptMinTrackSize` so users cannot shrink the window into a broken layout.
+- `WM_SIZE` is a non-queued message delivering client width (`LOWORD(lParam)`) and height (`HIWORD(lParam)`).
+- Only call `InvalidateRect()` on hover/tab state changes so moving the mouse pixel-by-pixel does not waste CPU.
+- `TrackMouseEvent(TME_LEAVE)` is required so Windows notifies the window when the cursor leaves its client area.
