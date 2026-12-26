@@ -127,3 +127,14 @@
 **Concepts Learned:**
 - `GetDiskFreeSpaceExW()` populates three `ULARGE_INTEGER` values: caller-available free bytes, total bytes, and total free bytes.
 - Converting bytes by dividing by `1024^3` (GiB) matches the GB numbers displayed in Windows File Explorer.
+### Day 4 - Live Processes Tab (CreateToolhelp32Snapshot)
+**Changes:**
+- Added `<TlHelp32.h>` and `<vector>` with `struct ProcessItem` (`pid`, `threads`, `name`).
+- Added `UpdateProcessList()` using `CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)`, `Process32First()`, and `Process32Next()`.
+- Added `DrawProcessesTab()` to render running processes in a clean tabular layout on tab 1.
+- Updated `WM_CREATE`, `WM_TIMER`, and `WM_PAINT` so the process list updates every second only while the `Processes` tab is active.
+
+**Concepts Learned:**
+- `PROCESSENTRY32.dwSize` must be initialized to `sizeof(PROCESSENTRY32)` before calling `Process32First()`.
+- Always call `CloseHandle(hSnap)` after iterating a Toolhelp32 snapshot to avoid handle leaks.
+- Polling `UpdateProcessList()` only when `g_activeTab == 1` keeps CPU overhead low while viewing other tabs.

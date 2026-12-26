@@ -3,6 +3,8 @@
 #include <windowsx.h> // For GET_X_LPARAM / GET_Y_LPARAM
 #include <tchar.h>// For GET_X_LPARAM / GET_Y_LPARAM
 #include <stdio.h>    // For _stprintf_s
+#include <TlHelp32.h> // For CreateToolhelp32Snapshot
+#include <vector>     // For dynamic process list
 
 // Layout Constants
 #define SIDEBAR_WIDTH      220
@@ -32,6 +34,15 @@ static double g_diskUsedPercent = 0.0;
 static DWORD  g_ramLoadPercent = 0;
 static double g_ramUsedGB = 0.0;
 static double g_ramTotalGB = 0.0;
+
+struct ProcessItem
+{
+    DWORD pid;
+    DWORD threads;
+    TCHAR name[MAX_PATH];
+};
+
+static std::vector<ProcessItem> g_processes;
 
 // Global Declarations
 LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
@@ -358,6 +369,96 @@ void UpdateStorageStats()
     }
 }
 
+// Helper: Snapshot all currently running processes
+void UpdateProcessList()
+{
+    g_processes.clear();
+
+    HANDLE hSnap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (hSnap == INVALID_HANDLE_VALUE)
+        return;
+
+    PROCESSENTRY32 pe;
+    ZeroMemory(&pe, sizeof(PROCESSENTRY32));
+    pe.dwSize = sizeof(PROCESSENTRY32);
+
+    if (Process32First(hSnap, &pe))
+    {
+        do
+        {
+            ProcessItem item;
+            item.pid = pe.th32ProcessID;
+            item.threads = pe.cntThreads;
+            _tcscpy_s(item.name, pe.szExeFile);
+            g_processes.push_back(item);
+        } while (Process32Next(hSnap, &pe));
+    }
+
+    CloseHandle(hSnap);
+}
+
+// Helper: Draw running processes table for Processes tab (tab 1)
+void DrawProcessesTab(HDC hdc, RECT contentRect, HFONT hLabelFont, HFONT hBodyFont)
+{
+    int rowH = 30;
+    int colName = contentRect.left + 14;
+    int colPid = contentRect.right - 220;
+    int colThreads = contentRect.right - 100;
+
+    // Header bar
+    HBRUSH hHeaderBrush = CreateSolidBrush(RGB(34, 40, 54));
+    RECT headerRect = { contentRect.left, contentRect.top, contentRect.right, contentRect.top + 34 };
+    FillRect(hdc, &headerRect, hHeaderBrush);
+    DeleteObject(hHeaderBrush);
+
+    HFONT hOldFont = (HFONT)SelectObject(hdc, hLabelFont);
+    SetTextColor(hdc, RGB(175, 185, 205));
+
+    RECT h1 = { colName, headerRect.top, colPid - 10, headerRect.bottom };
+    RECT h2 = { colPid, headerRect.top, colThreads - 10, headerRect.bottom };
+    RECT h3 = { colThreads, headerRect.top, contentRect.right - 10, headerRect.bottom };
+    DrawText(hdc, TEXT("PROCESS NAME"), -1, &h1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    DrawText(hdc, TEXT("PID"), -1, &h2, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    DrawText(hdc, TEXT("THREADS"), -1, &h3, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+    // Rows
+    SelectObject(hdc, hBodyFont);
+    int y = headerRect.bottom + 4;
+    int maxVisible = (contentRect.bottom - y - 24) / rowH;
+    int count = (int)g_processes.size();
+    if (count > maxVisible) count = maxVisible;
+
+    for (int i = 0; i < count; i++)
+    {
+        if (i % 2 == 1)
+        {
+            HBRUSH hRowBrush = CreateSolidBrush(RGB(24, 28, 37));
+            RECT rowRect = { contentRect.left, y, contentRect.right, y + rowH };
+            FillRect(hdc, &rowRect, hRowBrush);
+            DeleteObject(hRowBrush);
+        }
+
+        SetTextColor(hdc, RGB(230, 235, 245));
+        RECT rName = { colName, y, colPid - 10, y + rowH };
+        DrawText(hdc, g_processes[i].name, -1, &rName, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+        TCHAR buf[32];
+        SetTextColor(hdc, RGB(145, 160, 185));
+
+        _stprintf_s(buf, TEXT("%lu"), g_processes[i].pid);
+        RECT rPid = { colPid, y, colThreads - 10, y + rowH };
+        DrawText(hdc, buf, -1, &rPid, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+        _stprintf_s(buf, TEXT("%lu"), g_processes[i].threads);
+        RECT rThr = { colThreads, y, contentRect.right - 10, y + rowH };
+        DrawText(hdc, buf, -1, &rThr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+        y += rowH;
+    }
+
+    SelectObject(hdc, hOldFont);
+}
+
 // Window procedure callback function
 LRESULT CALLBACK WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
 {
@@ -369,6 +470,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
         UpdateMemoryStats();
         UpdateCpuStats();     // First baseline sample (delta starts on next tick)
         UpdateStorageStats(); // Read C:\ disk space immediately
+        UpdateProcessList();
         SetTimer(hwnd, TIMER_TELEMETRY_ID, 1000, NULL);
         break;
     }
@@ -381,7 +483,14 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
             UpdateCpuStats();
             UpdateStorageStats();
             if (g_activeTab == 0)
+            {
                 InvalidateRect(hwnd, NULL, FALSE);
+            }
+            else if (g_activeTab == 1)
+            {
+                UpdateProcessList();
+                InvalidateRect(hwnd, NULL, FALSE);
+            }
         }
         break;
     }
@@ -590,6 +699,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
         {
             RECT dashboardArea = { contentLeft, 108, clientRect.right - 28, clientRect.bottom };
             DrawOverviewDashboard(memDC, dashboardArea, hCardLabelFont, hCardValueFont, hBodyFont);
+        }
+        else if (g_activeTab == 1)
+        {
+            RECT procArea = { contentLeft, 108, clientRect.right - 28, clientRect.bottom };
+            DrawProcessesTab(memDC, procArea, hCardLabelFont, hBodyFont);
         }
 
         // Copy finished frame to screen
