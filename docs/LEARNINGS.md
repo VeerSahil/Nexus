@@ -74,3 +74,16 @@
 - `WM_SIZE` is a non-queued message delivering client width (`LOWORD(lParam)`) and height (`HIWORD(lParam)`).
 - Only call `InvalidateRect()` on hover/tab state changes so moving the mouse pixel-by-pixel does not waste CPU.
 - `TrackMouseEvent(TME_LEAVE)` is required so Windows notifies the window when the cursor leaves its client area.
+---
+
+### Day 7 - Sprint 01 Review & Milestone
+**Completed:**
+- Native x64 Unicode C++17 Win32 project configured and building with zero warnings/errors.
+- Responsive dark-themed UI with left sidebar, 6-tab navigation, and Overview 2x2 metric cards + chart preview.
+- Double-buffered GDI rendering (`CreateCompatibleDC` / `CreateCompatibleBitmap` / `BitBlt`) with `WM_ERASEBKGND` returning `1`.
+- Keyboard navigation (`WM_KEYDOWN`: `1`-`6`, `VK_UP`/`VK_DOWN`, `VK_ESCAPE`), hover tracking (`TrackMouseEvent`), `WM_SIZE` live readout, and `WM_GETMINMAXINFO` (`820x520`).
+
+**Interview Recap (Key Win32 Questions):**
+- Why `GetMessage(...) > 0` instead of `while (GetMessage(...))`? Error returns `-1`, which would cause an infinite loop.
+- Why `PostQuitMessage(0)` in `WM_DESTROY`? Otherwise window closes visually while the process stays stuck in Task Manager.
+- Why `SelectObject` restore + `DeleteObject`? Prevents GDI handle leaks.
