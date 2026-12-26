@@ -118,3 +118,12 @@
 - Unlike `GlobalMemoryStatusEx()` (instant snapshot), `GetSystemTimes()` returns cumulative 100-ns counters since boot, so CPU % requires comparing deltas across two ticks.
 - On Windows, `kernelTime` includes `idleTime`, so `busy = (kernelDiff + userDiff) - idleDiff`.
 - `FILETIME` splits a 64-bit counter into `dwLowDateTime` and `dwHighDateTime`; convert via `ULARGE_INTEGER` before doing subtraction.
+### Day 3 - Live Storage Monitoring (GetDiskFreeSpaceExW)
+**Changes:**
+- Added `UpdateStorageStats()` using `GetDiskFreeSpaceExW(L"C:\\", ...)`.
+- Tracked total, free, used GB, and used percentage for the `C:\` drive.
+- Connected `UpdateStorageStats()` in `WM_CREATE` and `WM_TIMER`, and updated the `STORAGE` card on the Overview tab.
+
+**Concepts Learned:**
+- `GetDiskFreeSpaceExW()` populates three `ULARGE_INTEGER` values: caller-available free bytes, total bytes, and total free bytes.
+- Converting bytes by dividing by `1024^3` (GiB) matches the GB numbers displayed in Windows File Explorer.

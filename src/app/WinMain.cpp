@@ -22,6 +22,12 @@ static ULONGLONG g_prevUserTime = 0;
 static BOOL      g_hasPrevCpuSample = FALSE;
 static double    g_cpuHistory[CPU_HISTORY_COUNT] = { 0 };
 
+// Live Storage Telemetry State (Sprint 02 - Day 3)
+static double g_diskUsedGB = 0.0;
+static double g_diskTotalGB = 0.0;
+static double g_diskFreeGB = 0.0;
+static double g_diskUsedPercent = 0.0;
+
 // Live Telemetry State (Sprint 02)
 static DWORD  g_ramLoadPercent = 0;
 static double g_ramUsedGB = 0.0;
@@ -181,15 +187,21 @@ void DrawOverviewDashboard(HDC hdc, RECT contentRect, HFONT hLabelFont, HFONT hV
 
     TCHAR cpuValue[32];
     _stprintf_s(cpuValue, TEXT("%.1f %%"), g_cpuUsagePercent);
+    TCHAR storageValue[32];
+    TCHAR storageSub[64];
+    _stprintf_s(storageValue, TEXT("%.1f %%"), g_diskUsedPercent);
+    _stprintf_s(storageSub, TEXT("C:\\ %.0f / %.0f GB used (%.0f GB free)"),
+        g_diskUsedGB, g_diskTotalGB, g_diskFreeGB);
 
+    DrawCard(hdc, storageCard, TEXT("STORAGE"), storageValue, storageSub,
+        RGB(251, 191, 36), hLabelFont, hValueFont, hSubFont);
     DrawCard(hdc, cpuCard, TEXT("CPU USAGE"), cpuValue, TEXT("GetSystemTimes (1s delta, live)"),
         RGB(66, 135, 245), hLabelFont, hValueFont, hSubFont);
     DrawCard(hdc, ramCard, TEXT("MEMORY"), ramValue, ramSub,
         RGB(52, 211, 153), hLabelFont, hValueFont, hSubFont);
     DrawCard(hdc, gpuCard, TEXT("GPU"), TEXT("-- %"), TEXT("Stretch goal / supported adapters"),
         RGB(167, 139, 250), hLabelFont, hValueFont, hSubFont);
-    DrawCard(hdc, storageCard, TEXT("STORAGE"), TEXT("-- GB"), TEXT("Disk capacity monitor pending"),
-        RGB(251, 191, 36), hLabelFont, hValueFont, hSubFont);
+
 
 
     int chartTop = row2Top + cardH + gap;
@@ -328,6 +340,24 @@ void UpdateCpuStats()
     g_hasPrevCpuSample = TRUE;
 }
 
+// Helper: Read C:\ drive capacity and free/used space from Windows OS
+void UpdateStorageStats()
+{
+    ULARGE_INTEGER freeBytesAvailable, totalBytes, totalFreeBytes;
+    if (GetDiskFreeSpaceExW(L"C:\\", &freeBytesAvailable, &totalBytes, &totalFreeBytes))
+    {
+        const double bytesPerGB = 1024.0 * 1024.0 * 1024.0;
+        ULONGLONG usedBytes = totalBytes.QuadPart - totalFreeBytes.QuadPart;
+
+        g_diskTotalGB = (double)totalBytes.QuadPart / bytesPerGB;
+        g_diskFreeGB = (double)freeBytesAvailable.QuadPart / bytesPerGB;
+        g_diskUsedGB = (double)usedBytes / bytesPerGB;
+
+        if (totalBytes.QuadPart > 0)
+            g_diskUsedPercent = ((double)usedBytes * 100.0) / (double)totalBytes.QuadPart;
+    }
+}
+
 // Window procedure callback function
 LRESULT CALLBACK WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
 {
@@ -337,7 +367,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
     case WM_CREATE:
     {
         UpdateMemoryStats();
-        UpdateCpuStats(); // First baseline sample (delta starts on next tick)
+        UpdateCpuStats();     // First baseline sample (delta starts on next tick)
+        UpdateStorageStats(); // Read C:\ disk space immediately
         SetTimer(hwnd, TIMER_TELEMETRY_ID, 1000, NULL);
         break;
     }
@@ -348,6 +379,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
         {
             UpdateMemoryStats();
             UpdateCpuStats();
+            UpdateStorageStats();
             if (g_activeTab == 0)
                 InvalidateRect(hwnd, NULL, FALSE);
         }
