@@ -138,3 +138,14 @@
 - `PROCESSENTRY32.dwSize` must be initialized to `sizeof(PROCESSENTRY32)` before calling `Process32First()`.
 - Always call `CloseHandle(hSnap)` after iterating a Toolhelp32 snapshot to avoid handle leaks.
 - Polling `UpdateProcessList()` only when `g_activeTab == 1` keeps CPU overhead low while viewing other tabs.
+### Day 5 - Per-Process RAM Usage (GetProcessMemoryInfo)
+**Changes:**
+- Added `<psapi.h>` and linked `psapi.lib` via `#pragma comment`.
+- Extended `ProcessItem` with `memoryMB` (`-1.0` when access is denied).
+- Updated `UpdateProcessList()` to open each non-zero PID with `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, ...)` and read `WorkingSetSize` via `GetProcessMemoryInfo()` (with `pmc.cb = sizeof(pmc)`).
+- Added the `MEMORY` column in `DrawProcessesTab()`, showing MB usage or `N/A` for protected processes.
+
+**Concepts Learned:**
+- Protected system processes deny `OpenProcess()`, so always guard against `NULL` handles and call `CloseHandle()` for every valid handle.
+- `PROCESS_MEMORY_COUNTERS.cb` should be set to `sizeof(pmc)` before calling `GetProcessMemoryInfo()`.
+- `WorkingSetSize` returns bytes; dividing by `1024 * 1024` gives MB.

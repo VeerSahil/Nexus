@@ -5,6 +5,7 @@
 #include <stdio.h>    // For _stprintf_s
 #include <TlHelp32.h> // For CreateToolhelp32Snapshot
 #include <vector>     // For dynamic process list
+#include <psapi.h>    // For GetProcessMemoryInfo
 
 // Layout Constants
 #define SIDEBAR_WIDTH      220
@@ -39,10 +40,12 @@ struct ProcessItem
 {
     DWORD pid;
     DWORD threads;
+    double memoryMB;      // -1.0 if access denied (protected system process)
     TCHAR name[MAX_PATH];
 };
 
 static std::vector<ProcessItem> g_processes;
+static int g_procScrollOffset = 0;
 
 // Global Declarations
 LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
@@ -390,6 +393,19 @@ void UpdateProcessList()
             item.pid = pe.th32ProcessID;
             item.threads = pe.cntThreads;
             _tcscpy_s(item.name, pe.szExeFile);
+            item.memoryMB = -1.0;
+            if (item.pid != 0)
+            {
+                HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, item.pid);
+                if (hProc != NULL)
+                {
+                    PROCESS_MEMORY_COUNTERS pmc;
+                    ZeroMemory(&pmc, sizeof(pmc));
+                    if (GetProcessMemoryInfo(hProc, &pmc, sizeof(pmc)))
+                        item.memoryMB = (double)pmc.WorkingSetSize / (1024.0 * 1024.0);
+                    CloseHandle(hProc);
+                }
+            }
             g_processes.push_back(item);
         } while (Process32Next(hSnap, &pe));
     }
@@ -402,8 +418,9 @@ void DrawProcessesTab(HDC hdc, RECT contentRect, HFONT hLabelFont, HFONT hBodyFo
 {
     int rowH = 30;
     int colName = contentRect.left + 14;
-    int colPid = contentRect.right - 220;
-    int colThreads = contentRect.right - 100;
+    int colPid = contentRect.right - 330;
+    int colThreads = contentRect.right - 220;
+    int colMem = contentRect.right - 120;
 
     // Header bar
     HBRUSH hHeaderBrush = CreateSolidBrush(RGB(34, 40, 54));
@@ -416,21 +433,30 @@ void DrawProcessesTab(HDC hdc, RECT contentRect, HFONT hLabelFont, HFONT hBodyFo
 
     RECT h1 = { colName, headerRect.top, colPid - 10, headerRect.bottom };
     RECT h2 = { colPid, headerRect.top, colThreads - 10, headerRect.bottom };
-    RECT h3 = { colThreads, headerRect.top, contentRect.right - 10, headerRect.bottom };
+    RECT h3 = { colThreads, headerRect.top, colMem - 10, headerRect.bottom };
+    RECT h4 = { colMem, headerRect.top, contentRect.right - 10, headerRect.bottom };
     DrawText(hdc, TEXT("PROCESS NAME"), -1, &h1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     DrawText(hdc, TEXT("PID"), -1, &h2, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     DrawText(hdc, TEXT("THREADS"), -1, &h3, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    DrawText(hdc, TEXT("MEMORY"), -1, &h4, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+    // Clamp scroll offset to valid bounds
+    int y = headerRect.bottom + 4;
+    int maxVisible = (contentRect.bottom - y - 24) / rowH;
+    int totalCount = (int)g_processes.size();
+    int maxScroll = totalCount - maxVisible;
+    if (maxScroll < 0) maxScroll = 0;
+    if (g_procScrollOffset > maxScroll) g_procScrollOffset = maxScroll;
+    if (g_procScrollOffset < 0) g_procScrollOffset = 0;
 
     // Rows
     SelectObject(hdc, hBodyFont);
-    int y = headerRect.bottom + 4;
-    int maxVisible = (contentRect.bottom - y - 24) / rowH;
-    int count = (int)g_processes.size();
-    if (count > maxVisible) count = maxVisible;
+    int endIdx = g_procScrollOffset + maxVisible;
+    if (endIdx > totalCount) endIdx = totalCount;
 
-    for (int i = 0; i < count; i++)
+    for (int i = g_procScrollOffset; i < endIdx; i++)
     {
-        if (i % 2 == 1)
+        if ((i - g_procScrollOffset) % 2 == 1)
         {
             HBRUSH hRowBrush = CreateSolidBrush(RGB(24, 28, 37));
             RECT rowRect = { contentRect.left, y, contentRect.right, y + rowH };
@@ -450,8 +476,16 @@ void DrawProcessesTab(HDC hdc, RECT contentRect, HFONT hLabelFont, HFONT hBodyFo
         DrawText(hdc, buf, -1, &rPid, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
         _stprintf_s(buf, TEXT("%lu"), g_processes[i].threads);
-        RECT rThr = { colThreads, y, contentRect.right - 10, y + rowH };
+        RECT rThr = { colThreads, y, colMem - 10, y + rowH };
         DrawText(hdc, buf, -1, &rThr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+        if (g_processes[i].memoryMB >= 0.0)
+            _stprintf_s(buf, TEXT("%.1f MB"), g_processes[i].memoryMB);
+        else
+            _tcscpy_s(buf, TEXT("N/A"));
+
+        RECT rMem = { colMem, y, contentRect.right - 10, y + rowH };
+        DrawText(hdc, buf, -1, &rMem, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
         y += rowH;
     }
@@ -577,6 +611,18 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
         if (clickedIndex != -1 && clickedIndex != g_activeTab)
         {
             g_activeTab = clickedIndex;
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
+        break;
+    }
+
+    case WM_MOUSEWHEEL:
+    {
+        if (g_activeTab == 1)
+        {
+            int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+            g_procScrollOffset += (delta > 0) ? -3 : 3;
+            if (g_procScrollOffset < 0) g_procScrollOffset = 0;
             InvalidateRect(hwnd, NULL, FALSE);
         }
         break;
