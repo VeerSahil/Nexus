@@ -170,3 +170,13 @@
 **Concepts Learned:**
 - COM Aggregation lets an outer object expose an inner object's interface directly via `QueryInterface()` while delegating `AddRef`/`Release` back to the outer object.
 - Using a `.def` file exports `CreateNexusPlugin` with a clean unmangled name for `GetProcAddress()`.
+### Day 2 - COM Aggregation Plugin DLL (`SystemInfoPlugin.dll`)
+**Changes:**
+- Created `SystemInfoPlugin` DLL project with `SystemInfoPlugin.cpp` and `SystemInfoPlugin.def`.
+- Implemented inner object `CPluginMetrics` with delegating and non-delegating `IUnknown` (`INoAggregationIUnknown`).
+- Implemented outer object `CNexusPlugin` aggregating `CPluginMetrics` and forwarding `IID_IPluginMetrics` in `QueryInterface()`.
+- Exported `CreateNexusPlugin` factory function and built `SystemInfoPlugin.dll` alongside `Nexus.exe`.
+
+**Concepts Learned:**
+- COM Aggregation lets an outer object expose an inner object's interface directly via `QueryInterface()` while delegating `AddRef`/`Release` back to the outer object.
+- Using a `.def` file exports `CreateNexusPlugin` with a clean unmangled name for `GetProcAddress()`.
