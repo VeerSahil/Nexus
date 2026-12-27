@@ -149,3 +149,14 @@
 - Protected system processes deny `OpenProcess()`, so always guard against `NULL` handles and call `CloseHandle()` for every valid handle.
 - `PROCESS_MEMORY_COUNTERS.cb` should be set to `sizeof(pmc)` before calling `GetProcessMemoryInfo()`.
 - `WorkingSetSize` returns bytes; dividing by `1024 * 1024` gives MB.
+## Sprint 03 - COM Interfaces, Aggregation & Dynamic Plugin Loader
+
+### Day 1 - COM Plugin Interface Contract
+**Changes:**
+- Created `src/common/NexusPlugin.h` with `INexusPlugin` and `IPluginMetrics` inheriting from `IUnknown`.
+- Added freshly generated `CLSID_NexusPlugin`, `IID_INexusPlugin`, and `IID_IPluginMetrics`.
+- Defined `PFN_CREATE_NEXUS_PLUGIN` factory signature with `pUnkOuter` support for COM aggregation.
+
+**Concepts Learned:**
+- `#pragma once` is a compile-time header guard (prevents duplicate includes), distinct from `#pragma comment(lib, ...)` which handles implicit linking.
+- Pure virtual `IUnknown`-derived classes with `__stdcall` create a strict binary contract shared between EXE and DLL.
